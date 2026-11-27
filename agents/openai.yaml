@@ -1,0 +1,5 @@
+interface:
+  display_name: "汉化组 Photoshop 嵌字"
+  short_description: "LabelPlus 导入分组，bg 套索涂白，逐页嵌字验收与待审打包"
+  default_prompt: "使用 $manga-typesetting-ps 处理指定话数，直接编辑原位 PSD，只用 LabelPlus 导入而不阅读译稿，沿用脚本分组，普通白底框内字在 bg 上套索涂白，背景补绘放在 bg 上方带可编辑蒙版的独立修图层，bg 拷贝保持隐藏，逐页验收后交付。"
+
