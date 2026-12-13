@@ -8,8 +8,8 @@
 2. 在 Codex 中调用 `$manga-typesetting-ps`，并指定已打开的 PSD、页码或话数目录。
 3. 单页任务会针对当前页操作。需要整话导入时，由本机 Photoshop 中已安装的 LabelPlus 脚本执行。
 
-Windows 优先使用 Photoshop COM 的 `DoJavaScript` 执行 JSX。已有且支持所需操作的 Photoshop MCP 也可使用。碰到阻塞弹窗时可通过界面解除，再回到脚本通道。
+仅用脚本。Windows 通过 Photoshop COM 执行 JSX，禁止电脑操控技能及界面自动化。原版脚本确需交互时由用户完成，随后脚本复核状态。
 
-本仓库包含技能文档与 Codex 界面配置。Photoshop、LabelPlus、动作和字体由使用者自行准备。
+仓库含 PowerShell/JSX 页面助手和 Python 3 标准库的 8 位 PSD 图层检查脚本。Photoshop、LabelPlus、动作和字体由使用者自行准备。
 
 从 [SKILL.md](SKILL.md) 查看完整流程，从 [自动化与中断恢复](references/fast-execution.md) 查看脚本接口和保存检查。
