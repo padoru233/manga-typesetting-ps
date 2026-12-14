@@ -19,10 +19,12 @@ def read(path, mask=False):
         return np.asarray(im.convert("RGB"), dtype=float)
 
 
-def jumps(gray, mask):
+def jumps(gray, mask, before, screened):
     """Find sustained steps between flat strips at mask edges, including diagonals."""
     for axis in (0, 1):
         a, m = (gray, mask) if axis == 0 else (gray.T, mask.T)
+        original = before if axis == 0 else before.T
+        verified = screened if axis == 0 else screened.T
         y, x = np.where(m[:, 1:] != m[:, :-1])
         keep = (x >= 2) & (x + 3 < a.shape[1])
         y, x = y[keep], x[keep]
@@ -37,13 +39,63 @@ def jumps(gray, mask):
         for row, col in zip(y[ok], x[ok]+1):
             step = a[row, col] - a[row, col-1]
             sign = np.sign(step)
-            prev = max((runs.get((row-1, col+d, sign), (0, row, col))
-                        for d in (-1, 0, 1)), key=lambda item: item[0])
-            length, sy, sx = prev
-            runs[row, col, sign] = length+1, sy, sx
-            if length == 3:
+            # An intact edge or a verified dot pattern must not hide a new step further along.
+            checked = verified[row, col] and verified[row, col-1]
+            status = "SCREEN" if checked else (
+                "UNCHANGED" if step == original[row, col]-original[row, col-1] else "STEP")
+            prev = max((runs.get((row-1, col+d, sign, status), ())
+                        for d in (-1, 0, 1)), key=len)
+            run = prev + ((row, col),)
+            runs[row, col, sign, status] = run[-4:]
+            if len(run) == 4:
+                rows, cols = np.array(run).T
+                old = original[rows, cols] - original[rows, cols-1]
+                new = a[rows, cols] - a[rows, cols-1]
+                sy, sx = run[0]
                 u, v = (sx, sy) if axis == 0 else (sy, sx)
-                yield u, v, "x" if axis == 0 else "y", a[sy, sx]-a[sy, sx-1]
+                yield u, v, "x" if axis == 0 else "y", old, new, status
+
+
+def scan(before, after, mask, origin, review=None, screens=()):
+    if before.shape != after.shape or before.shape[:2] != mask.shape or min(origin) < 0:
+        raise ValueError("check native dimensions and crop origin")
+    changed = np.any(before != after, axis=2)
+    if not (changed & mask).any() or mask.all():
+        raise ValueError("need both changed pixels and original context")
+    if mask[[0, -1]].any() or mask[:, [0, -1]].any():
+        raise ValueError("mask touches crop edge: include context around every repair")
+    outside = np.count_nonzero(changed & ~mask)
+    print(f"outside_changes={outside}")
+    weights = [0.299, 0.587, 0.114]
+    gray = after @ weights
+    issues = []
+    x, y = origin
+    original = before @ weights
+    screened = np.zeros_like(mask)
+    for box in screens:
+        import screen
+        s = screen.region(box, origin, mask.shape)
+        print("screen_box", *box)
+        try:
+            if screen.check(original[s], gray[s], mask[s]):
+                screened[s] = True
+                continue
+        except ValueError as exc:
+            print("SCREEN INCOMPLETE", exc)
+        yy, xx = np.where(mask[s])
+        if not len(xx):
+            raise ValueError("no mask in screen box")
+        center = np.argmin((xx-xx.mean())**2 + (yy-yy.mean())**2)
+        issues.append((s[1].start+xx[center], s[0].start+yy[center]))
+    for u, v, axis, old, new, label in jumps(gray, mask, original, screened):
+        print(f"{label} {x+u},{y+v} axis={axis} median_delta="
+              f"{np.median(old):+.1f}->{np.median(new):+.1f}")
+        if label == "STEP":
+            issues.append((u, v))
+    if review:
+        from review import sheet
+        sheet(before, after, mask, origin, issues, review)
+    return gray, outside, issues
 
 
 def line_stats(band):
@@ -124,6 +176,8 @@ def main():
     p.add_argument("after", nargs="?")
     p.add_argument("mask", nargs="?")
     p.add_argument("--origin", nargs=2, type=int)
+    p.add_argument("--screen", nargs=4, type=int, default=[], action="append", metavar=("L","T","R","B"))
+    p.add_argument("--review", help="write a comparison PNG")
     for kind in ("line", "tone"):
         p.add_argument("--"+kind, nargs=4, action="append", default=[], metavar=("X", "Y", "DIR", "RADIUS"))
     args = p.parse_args()
@@ -131,6 +185,8 @@ def main():
     args.origin = args.origin or (0, 0)
     before = read(args.before)
     if args.after is None:
+        if args.screen or args.review:
+            p.error("screen check and review need before, after and mask")
         if not (args.line or args.tone):
             p.error("supply reference probes or after and mask")
         print("REFERENCE ONLY")
@@ -145,23 +201,14 @@ def main():
         if not has_origin:
             p.error("full-page mask requires --origin X Y for the crop")
         mask = mask[y:y+h, x:x+w]
-    if min(x, y) < 0 or before.shape != after.shape or mask.shape != (h, w):
-        p.error("check native dimensions and crop origin")
-    changed = np.any(before != after, axis=2)
-    if not (changed & mask).any() or mask.all():
-        p.error("need both changed pixels and original context")
-    if mask[[0, -1]].any() or mask[:, [0, -1]].any():
-        p.error("mask touches crop edge: include context around every repair")
-    outside = np.count_nonzero(changed & ~mask)
-    print(f"outside_changes={outside}")
-    gray = after @ [0.299, 0.587, 0.114]
-    issues = list(jumps(gray, mask))
-    for u, v, axis, delta in issues:
-        print(f"STEP {x+u},{y+v} axis={axis} delta={delta:+.1f}")
+    try:
+        gray, outside, issues = scan(before, after, mask, args.origin, args.review, args.screen)
+    except ValueError as exc:
+        p.error(str(exc))
     probes = check_probes(gray, mask, args)
     ok = not outside and not issues and probes == 0
     print("SCAN CLEAR - visual check required" if ok else "REVIEW REQUIRED")
-    return 0 if ok else 1
+    return 2 if outside else (0 if ok else 1)
 
 
 def check_probes(gray, mask, args):
